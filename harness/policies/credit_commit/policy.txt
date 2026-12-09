@@ -1,0 +1,22 @@
+policy: credit_commit
+label: 认入体（缺省；体写入可见之前水位灯位保持旧值，入体当拍才加）
+rule: level = body_level（内层 sync_fifo 的 count，仅在 cmt 入体沿更新）
+      acc 接受沿不改变对外水位；间隙各拍读到的是旧档。
+same_beat: 无间隙样本 acc 与 cmt 同拍：body+1、pending 净 0，
+           与原 rtl/sync_fifo.v 水位规则逐拍相同，原规则不动。
+thresholds: AF=12 AE=4 DEPTH=16（rtl/fifo_params.vh 与 data/fixtures/level_truth.txt，本题不改）
+core_trajectory:
+  A sc=2 从空起单笔间隙写 GAP=2：ord10/11 间隙水位=0（empty=1,ae=1），ord12 入体后=1
+  A sc=3 间隙中途插弹出：ord22=2 ord23(弹出后)=1 ord24=1 ord25(入体后)=2
+  A sc=4 AE 边界起点 body=4：ord34/35 水位=4（ae=1），ord36 入体后=5（ae=0）
+  A sc=5 拉长间隙 G=4/6：每个间隙拍水位恒为接受前旧值
+b_isolation: 乙队全程保持 body=8（sc=90 保持点 ord=1000+Aord），不被甲的间隙纪律串改
+rtl: rtl/water_ledger.v（auth_sel=0 或悬空）；rtl/gap_water.v 选主灯组；
+     cmt_* 灯组即内层原 sync_fifo 灯位
+tb: tb/tb_gap_level.v（+AUTH=credit_commit 或 +AUTH=0；+GAP=N；+VCD=path）
+log: data/runs/gap_credit_commit.log（GAP_POLICY name=credit_commit auth=0；GAP_PASS auth=0 errors=0）
+run: PATH 含 iverilog 后  scripts/run_gap.sh commit
+harness_check: harness/gap_check.py（重放日志 + 与 credit_accept 同轨迹逐拍对调核对）
+flip: echo credit_accept > harness/policies/active
+      WATER_AUTHORITY=credit_accept scripts/run_gap.sh active
+      页面：间隙权威页“认入体 / 认接受”开关，POST /api/policy {"policy":"credit_accept"}

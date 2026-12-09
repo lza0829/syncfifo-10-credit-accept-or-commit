@@ -1,13 +1,14 @@
 """
-纹深控制面：只回 title/summary/lines/table/report，禁止把原始结构包甩给页面。
+纹深控制面：只回 title/summary/lines/table/tables/report，禁止把原始结构包甩给页面。
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from harness import suite
 
@@ -29,11 +30,17 @@ def ui_only(payload: dict) -> dict:
     }
     if payload.get("table") is not None:
         out["table"] = payload["table"]
+    if payload.get("tables"):
+        out["tables"] = payload["tables"]
     if payload.get("report"):
         out["report"] = payload["report"]
     if "ok" in payload:
         out["ok"] = bool(payload["ok"])
-    # Never forward keys like log / raw / dump / payload / json
+    if payload.get("active_policy"):
+        out["active_policy"] = payload["active_policy"]
+    if "swap_ok" in payload:
+        out["swap_ok"] = bool(payload["swap_ok"])
+    # Never forward keys like log / raw / dump / payload / json / checks / errors
     return out
 
 
@@ -72,6 +79,36 @@ def api_flags():
 @app.get("/api/levels")
 def api_levels():
     return ui_only(suite.level_view())
+
+
+@app.get("/api/gap")
+def api_gap():
+    """间隙写入水位权威：两档逐拍对照、中途弹出、乙隔离、拉长间隙核对视图。"""
+    return ui_only(suite.gap_view())
+
+
+@app.get("/api/policy")
+def api_policy_get():
+    """当前间隙水位权威与两档对照（读已有 gap 日志，不重跑仿真）。"""
+    return ui_only(suite.gap_policy_view())
+
+
+@app.post("/api/policy")
+async def api_policy_set(request: Request):
+    """翻面间隙水位权威：写 harness/policies/active 标记，随后可重跑 run_gap active。"""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    name = (body or {}).get("policy") if isinstance(body, dict) else None
+    if not name:
+        from harness import policy as policy_mod
+        name = policy_mod.active_policy()
+    try:
+        suite.set_active_policy(str(name))
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+    return ui_only(suite.gap_policy_view())
 
 
 @app.post("/api/synth")

@@ -1,0 +1,20 @@
+# 仿真/综合生成物（日志与标记保留，便于核对与 grading 复现）
+data/runs/*.vvp
+data/runs/*.vcd
+data/runs/*.fst
+data/runs/*.out
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Node / 前端构建
+frontend/node_modules/
+frontend/dist/
+
+# 本地工具链/临时
+/tmp/
+*.swp
+.DS_Store

@@ -199,3 +199,52 @@ th {
     border-bottom: 1px solid var(--line);
   }
 }
+
+/* 间隙水位权威翻面开关与附加对照表（gap 页） */
+.policy-switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.policy-label {
+  color: var(--muted);
+  font-size: 0.86rem;
+  margin-right: 0.15rem;
+}
+
+.policy-switch .seg {
+  padding: 0.32rem 0.7rem;
+  font-size: 0.85rem;
+  border-radius: 999px;
+}
+
+.policy-switch .seg.active {
+  background: var(--gold);
+  border-color: var(--gold-deep);
+  color: #1a1305;
+  font-weight: 700;
+}
+
+.policy-msg {
+  flex-basis: 100%;
+  color: var(--ok);
+  font-size: 0.82rem;
+}
+
+.extra-table {
+  margin-top: 0.4rem;
+  overflow-x: auto;
+}
+
+.extra-table-title {
+  margin: 0.9rem 0 0.1rem;
+  font-size: 0.95rem;
+  color: var(--gold);
+  font-family: var(--font-display);
+}
+
+.extra-table table {
+  margin-top: 0.3rem;
+}

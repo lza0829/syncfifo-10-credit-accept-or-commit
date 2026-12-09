@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import List
 
-from harness import level_table, synth_parse, wave_parse
+from harness import gap_check, level_table, policy, synth_parse, wave_parse
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "data" / "runs"
@@ -28,20 +28,27 @@ def _run(script: str) -> tuple[bool, str]:
 
 def run_simulation() -> dict:
     ok, log = _run("run_sim.sh")
-    lines = [ln for ln in log.splitlines() if ln.strip()][-14:]
+    gap = gap_check.verify()
+    tail = [ln for ln in log.splitlines() if ln.strip()][-10:]
+    lines = [
+        "波形节选含：六组读写对拍、0..16 水位刻度逐档，以及间隙写入两档权威（认入体/认接受）+ G=6 拉长间隙全套。",
+        f"间隙水位权威机器核对：{'通过（同轨迹间隙逐拍相反、汇合一致、中途弹出/乙隔离/拉长间隙全绿）' if gap['ok'] else '未通过'}",
+        *tail,
+    ][-16:]
     return {
         "title": "波形节选",
-        "summary": "六组激励与水位刻度激励均通过" if ok else "波形节选未通过",
+        "summary": "六组激励、水位刻度与间隙权威全套均通过" if ok and gap["ok"] else "波形节选未通过",
         "lines": lines or ["（无输出）"],
         "table": {
             "headers": ["项", "结果"],
             "rows": [
                 ["主激励", "通过" if ok else "失败"],
                 ["水位刻度激励", "通过" if ok else "失败"],
-                ["标记", wave_parse.sim_banner()],
+                ["间隙权威·两档对调", "通过" if gap["ok"] else "失败"],
+                ["波形标记", wave_parse.sim_banner()],
             ],
         },
-        "ok": ok,
+        "ok": ok and gap["ok"],
         "log": log,
     }
 
@@ -52,16 +59,24 @@ def run_synth() -> dict:
     # Prefer live log when just ran
     latch_hit = synth_parse.latch_hit(log) if log else status["latch_hit"]
     ok = ok and (not latch_hit) and ("SYNTH_PASS" in log)
+    # 间隙权威仪器 gap_water（含 water_ledger）的独立综合门禁。
+    gap_synth_log = RUNS / "synth_gap.log"
+    gap_text = gap_synth_log.read_text(encoding="utf-8", errors="replace") if gap_synth_log.is_file() else ""
+    gap_latch = synth_parse.latch_hit(gap_text) or synth_parse.latch_hit(log)
+    gap_synth_ok = ("SYNTH_GAP_PASS" in (gap_text + "\n" + log)) and (not gap_latch)
+    ok = ok and gap_synth_ok
     lines = [ln for ln in log.splitlines() if ln.strip()][-12:] or status["lines"]
     return {
         "title": "综合体检",
-        "summary": "未发现锁存器痕迹" if ok else "综合体检未通过",
+        "summary": "sync_fifo 与 gap_water 均未发现锁存器痕迹" if ok else "综合体检未通过",
         "lines": lines or ["（无输出）"],
         "table": {
             "headers": ["项", "结果"],
             "rows": [
                 ["综合脚本", "通过" if ok else "失败"],
-                ["锁存器痕迹", "有" if latch_hit else "无"],
+                ["sync_fifo 锁存器痕迹", "有" if latch_hit else "无"],
+                ["gap_water 间隙仪器综合", "通过" if gap_synth_ok else "失败"],
+                ["gap_water 锁存器痕迹", "有" if gap_latch else "无"],
             ],
         },
         "ok": ok,
@@ -94,6 +109,7 @@ def flags_view() -> dict:
             "满灯：水位到顶时应亮，不能再写入。",
             "空灯：水位归零时应亮，不能再读出。",
             "将满/将空：按阈值点亮，主激励与刻度激励都会走一遍。",
+            "间隙写入的两档水位权威（认入体=本页刻度规则/缺省，认接受=接受即加）见『间隙权威』页；阈值数字与本页真值表一致，不并题粘灯/钉锁。",
         ],
         "table": {
             "headers": ["灯位", "含义"],
@@ -123,6 +139,49 @@ def level_view() -> dict:
             "rows": rows,
         },
         "ok": ok,
+    }
+
+
+def gap_view() -> dict:
+    """间隙写入水位权威页：直接返回 gap_check 的 Board 视图（含多张对照表）。"""
+    return gap_check.verify()
+
+
+def gap_policy_view() -> dict:
+    """权威翻面控制面：当前权威 + 两档结论摘要 + 完整对照表。"""
+    gap = gap_check.verify()
+    active = policy.active_policy()
+    return {
+        "title": "间隙水位权威",
+        "summary": f"当前活动权威：{policy.LABELS[active]}（{active}）；翻面后重跑间隙写，间隙水位整段对调",
+        "lines": [
+            "认入体 credit_commit（缺省，原规则）：体写入可见前水位保持旧值，入体当拍才加。",
+            "认接受 credit_accept：侧口一接受（acc 沿）水位即 +1，入体时 pending-1/body+1 汇合。",
+            "翻面：POST /api/policy {\"policy\":\"credit_accept\"}，或 echo credit_accept > harness/policies/active 后 bash scripts/run_gap.sh active。",
+            *gap["lines"][:4],
+        ],
+        "table": gap["table"],
+        "tables": gap["tables"],
+        "active_policy": active,
+        "ok": gap["ok"],
+        "swap_ok": gap["swap_ok"],
+        "errors": gap["errors"],
+    }
+
+
+def set_active_policy(name: str) -> dict:
+    """写活动权威标记（harness/policies/active），返回翻面后的控制面视图。"""
+    normalized = policy.set_active_policy(name)
+    return {
+        "title": "间隙水位权威",
+        "summary": f"已翻面为{policy.LABELS[normalized]}（{normalized}）；请重跑间隙核对",
+        "lines": [
+            f"活动标记 harness/policies/active 已写入 {normalized}。",
+            f"WATER_AUTHORITY={normalized} bash scripts/run_gap.sh active 可只重跑活动档；",
+            "bash scripts/run_gap.sh all 会两档 + G=6 都跑并自动核对逐拍相反、中途弹出与乙隔离。",
+        ],
+        "active_policy": normalized,
+        "ok": True,
     }
 
 
@@ -171,14 +230,19 @@ def run_suite() -> dict:
     board = scoreboard_view()
     flags = flags_view()
     levels = level_view()
+    gap = gap_check.verify()
     parts: List[str] = [
         f"波形节选：{'过' if sim['ok'] else '否'}",
         f"综合体检：{'过' if syn['ok'] else '否'}",
         f"读写对拍：{'过' if board['ok'] else '否'}",
         f"满空灯位：{'过' if flags['ok'] else '否'}",
         f"水位刻度：{'过' if levels['ok'] else '否'}",
+        f"间隙权威：{'过' if gap['ok'] else '否'}",
     ]
-    ok = bool(sim["ok"] and syn["ok"] and board["ok"] and flags["ok"] and levels["ok"])
+    ok = bool(
+        sim["ok"] and syn["ok"] and board["ok"]
+        and flags["ok"] and levels["ok"] and gap["ok"]
+    )
     return {
         "title": "合取总评",
         "summary": "全部通过" if ok else "未全部通过",

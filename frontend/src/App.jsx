@@ -17,6 +17,7 @@ const NAV = [
   ["/scoreboard", "读写对拍"],
   ["/flags", "满空灯位"],
   ["/levels", "水位刻度"],
+  ["/gap", "间隙权威"],
   ["/synth", "综合体检"],
   ["/suite", "合取总评"],
   ["/contrast", "对照说明"],
@@ -68,6 +69,31 @@ function Board({ title, data, err, busy, onRefresh, extra }) {
           </tbody>
         </table>
       )}
+      {(data?.tables || []).map((t, ti) => (
+        <div className="extra-table" key={ti}>
+          {t?.title && <h3 className="extra-table-title">{t.title}</h3>}
+          {t?.headers && (
+            <table>
+              <thead>
+                <tr>
+                  {t.headers.map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {(t.rows || []).map((row, i) => (
+                  <tr key={i}>
+                    {row.map((cell, j) => (
+                      <td key={j}>{cell}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      ))}
     </section>
   );
 }
@@ -130,6 +156,79 @@ function FlagsPage() {
 function LevelsPage() {
   const { data, err, busy, load } = useUi("/api/levels");
   return <Board title="水位刻度" data={data} err={err} busy={busy} onRefresh={load} />;
+}
+
+function AuthoritySwitch({ onChanged }) {
+  const [active, setActive] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+
+  useEffect(() => {
+    fetch("/api/policy")
+      .then((r) => r.json())
+      .then((d) => setActive(d.active_policy || "credit_commit"))
+      .catch(() => {});
+  }, []);
+
+  async function flip(p) {
+    if (busy || p === active) return;
+    setBusy(true);
+    setMsg("");
+    try {
+      const d = await api("/api/policy", {
+        method: "POST",
+        body: JSON.stringify({ policy: p }),
+      });
+      setActive(d.active_policy || p);
+      setMsg(
+        p === "credit_accept"
+          ? "已翻面为认接受；重跑间隙写后，间隙水位将对调到接受档"
+          : "已翻面为认入体（原水位规则）；重跑间隙写后间隙读数保持旧值",
+      );
+      if (onChanged) onChanged();
+    } catch (e) {
+      setMsg(String(e.message || e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <span className="policy-switch" title="间隙写入水位权威翻面（写 harness/policies/active）">
+      <span className="policy-label">水位权威</span>
+      <button
+        type="button"
+        className={active === "credit_commit" ? "seg active" : "seg"}
+        disabled={busy}
+        onClick={() => flip("credit_commit")}
+      >
+        认入体
+      </button>
+      <button
+        type="button"
+        className={active === "credit_accept" ? "seg active" : "seg"}
+        disabled={busy}
+        onClick={() => flip("credit_accept")}
+      >
+        认接受
+      </button>
+      {msg && <span className="policy-msg">{msg}</span>}
+    </span>
+  );
+}
+
+function GapPage() {
+  const { data, err, busy, load } = useUi("/api/gap");
+  return (
+    <Board
+      title="间隙水位权威"
+      data={data}
+      err={err}
+      busy={busy}
+      onRefresh={load}
+      extra={<AuthoritySwitch onChanged={load} />}
+    />
+  );
 }
 
 function SynthPage() {
@@ -209,6 +308,7 @@ export default function App() {
         <Route path="/scoreboard" element={<ScorePage />} />
         <Route path="/flags" element={<FlagsPage />} />
         <Route path="/levels" element={<LevelsPage />} />
+        <Route path="/gap" element={<GapPage />} />
         <Route path="/synth" element={<SynthPage />} />
         <Route path="/suite" element={<SuitePage />} />
         <Route path="/contrast" element={<ContrastPage />} />
